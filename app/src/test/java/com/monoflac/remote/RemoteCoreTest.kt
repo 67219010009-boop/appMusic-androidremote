@@ -259,9 +259,9 @@ class RemoteCoreTest {
         assertEquals(0f, com.monoflac.remote.ui.longSyllableBloom(1.15, 1.0, 1.3, true, "a"), 1e-5f)
         // Before start stays at 0
         assertEquals(0f, com.monoflac.remote.ui.longSyllableBloom(0.99, 1.0, 2.5, true, "君"), 1e-5f)
-        // Mid-way through a 1.5s held syllable peaks near 1.0
+        // Mid-way through a 1.5s held syllable (p=0.5 -> 0.5^0.45 * 1.0 ~= 0.732)
         val peak = com.monoflac.remote.ui.longSyllableBloom(1.75, 1.0, 2.5, true, "君")
-        assertTrue(peak > 0.98f && peak <= 1.0f)
+        assertTrue(peak > 0.70f && peak <= 1.0f)
         // Afterglow decays smoothly during 0.35s tail and expires to 0
         val tail = com.monoflac.remote.ui.longSyllableBloom(2.60, 1.0, 2.5, true, "君")
         assertTrue(tail > 0.05f && tail < 0.45f)

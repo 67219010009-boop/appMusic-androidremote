@@ -564,10 +564,10 @@ internal fun longSyllableBloom(
     val t = ((dur - 0.70) / (1.45 - 0.70)).coerceIn(0.0, 1.0)
     val emphasis = t * t * (3.0 - 2.0 * t)
     return if (p < 1f) {
-        (emphasis * sin(p.toDouble() * PI).pow(0.75)).toFloat()
+        (emphasis * p.toDouble().pow(0.45) * sin(p.toDouble() * PI).pow(0.75)).toFloat()
     } else {
         val after = (1.0 - (displayTime - endSec) / 0.35).coerceIn(0.0, 1.0)
-        (emphasis * 0.45 * after * after).toFloat()
+        (emphasis * 0.40 * after * after).toFloat()
     }
 }
 
@@ -621,7 +621,7 @@ private fun drawFeatheredSpan(
     if (p >= 1f) {
         paint.shader = null
         if (drawBloom) {
-            val bloomArgb = withAlpha(0xFFFFFFFF.toInt(), (0.75f * bloom * blockOpacity).coerceIn(0f, 1f))
+            val bloomArgb = withAlpha(0xFFFFFFFF.toInt(), (0.52f * bloom * blockOpacity).coerceIn(0f, 1f))
             paint.setShadowLayer((6f + 10f * bloom) * density, 0f, 0f, bloomArgb)
             paint.color = withAlpha(sungArgb, blockOpacity)
             canvas.drawText(span.text, drawX, drawY, paint)
@@ -636,23 +636,6 @@ private fun drawFeatheredSpan(
 
     // Smooth left-to-right feathered horizontal sweep (0 < p < 1)
     val fillX = drawX + span.width * p
-    if (drawBloom) {
-        val bloomArgb = withAlpha(0xFFFFFFFF.toInt(), (0.75f * bloom * blockOpacity).coerceIn(0f, 1f))
-        canvas.save()
-        canvas.clipRect(
-            drawX - 18f * density,
-            drawY - 48f * density,
-            fillX + 6f * density,
-            drawY + 24f * density
-        )
-        paint.shader = null
-        paint.setShadowLayer((6f + 10f * bloom) * density, 0f, 0f, bloomArgb)
-        paint.color = withAlpha(sungArgb, blockOpacity)
-        canvas.drawText(span.text, drawX, drawY, paint)
-        paint.clearShadowLayer()
-        canvas.restore()
-    }
-
     paint.shader = LinearGradient(
         fillX - 10f * density, 0f,
         fillX + 4f * density, 0f,
@@ -660,7 +643,14 @@ private fun drawFeatheredSpan(
         withAlpha(unsungArgb, blockOpacity),
         Shader.TileMode.CLAMP
     )
+    if (drawBloom) {
+        val bloomArgb = withAlpha(0xFFFFFFFF.toInt(), (0.52f * bloom * blockOpacity).coerceIn(0f, 1f))
+        paint.setShadowLayer((6f + 10f * bloom) * density, 0f, 0f, bloomArgb)
+    }
     canvas.drawText(span.text, drawX, drawY, paint)
+    if (drawBloom) {
+        paint.clearShadowLayer()
+    }
     paint.shader = null
     if (scaleActive) canvas.restore()
 }
