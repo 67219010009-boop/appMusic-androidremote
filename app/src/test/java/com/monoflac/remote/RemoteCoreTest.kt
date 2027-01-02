@@ -252,4 +252,22 @@ class RemoteCoreTest {
         assertEquals("DOLBY ATMOS", TrackSummary(spec = "", isAtmos = true).displaySpec)
         assertEquals("FLAC 24/96", TrackSummary(spec = "FLAC 24/96", isAtmos = false).displaySpec)
     }
+
+    @Test
+    fun longSyllableBloomEnvelope() {
+        // Short syllable (0.3s) stays at 0
+        assertEquals(0f, com.monoflac.remote.ui.longSyllableBloom(1.15, 1.0, 1.3, true, "a"), 1e-5f)
+        // Before start stays at 0
+        assertEquals(0f, com.monoflac.remote.ui.longSyllableBloom(0.99, 1.0, 2.5, true, "君"), 1e-5f)
+        // Mid-way through a 1.5s held syllable peaks near 1.0
+        val peak = com.monoflac.remote.ui.longSyllableBloom(1.75, 1.0, 2.5, true, "君")
+        assertTrue(peak > 0.98f && peak <= 1.0f)
+        // Afterglow decays smoothly during 0.35s tail and expires to 0
+        val tail = com.monoflac.remote.ui.longSyllableBloom(2.60, 1.0, 2.5, true, "君")
+        assertTrue(tail > 0.05f && tail < 0.45f)
+        assertEquals(0f, com.monoflac.remote.ui.longSyllableBloom(2.90, 1.0, 2.5, true, "君"), 1e-5f)
+        // Whitespace and disabled float return 0
+        assertEquals(0f, com.monoflac.remote.ui.longSyllableBloom(1.75, 1.0, 2.5, true, "   "), 1e-5f)
+        assertEquals(0f, com.monoflac.remote.ui.longSyllableBloom(1.75, 1.0, 2.5, false, "君"), 1e-5f)
+    }
 }

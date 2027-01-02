@@ -244,7 +244,7 @@ private data class LyricsLayout(
 }
 
 private class LyricsPaints(density: Float, scaledDensity: Float) {
-    val primary = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+    val primary = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG or Paint.LINEAR_TEXT_FLAG).apply {
         textSize = 22f * scaledDensity
         typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
     }
@@ -543,6 +543,34 @@ private fun withAlpha(argb: Int, mul: Float): Int {
     return (newA shl 24) or (argb and 0x00FFFFFF)
 }
 
+/**
+ * Computes Apple Music-style luminous bloom intensity [0, 1] for held/long syllables.
+ * - Returns 0f below 0.70s, smoothsteps up to 1.0 at >= 1.45s.
+ * - Peaks with sin(p * PI)^0.75 while singing, then decays cleanly over 0.35s afterglow.
+ */
+internal fun longSyllableBloom(
+    displayTime: Double,
+    startSec: Double,
+    endSec: Double,
+    enableFloat: Boolean,
+    text: String
+): Float {
+    if (!enableFloat || text.isBlank()) return 0f
+    val dur = max(0.06, endSec - startSec)
+    if (dur <= 0.70) return 0f
+    val p = syllableProgress(displayTime, startSec, endSec)
+    if (p <= 0f) return 0f
+
+    val t = ((dur - 0.70) / (1.45 - 0.70)).coerceIn(0.0, 1.0)
+    val emphasis = t * t * (3.0 - 2.0 * t)
+    return if (p < 1f) {
+        (emphasis * sin(p.toDouble() * PI).pow(0.75)).toFloat()
+    } else {
+        val after = (1.0 - (displayTime - endSec) / 0.35).coerceIn(0.0, 1.0)
+        (emphasis * 0.45 * after * after).toFloat()
+    }
+}
+
 private fun drawFeatheredSpan(
     canvas: android.graphics.Canvas,
     paint: TextPaint,
@@ -552,18 +580,19 @@ private fun drawFeatheredSpan(
     displayTime: Double,
     unsungArgb: Int,
     sungArgb: Int,
-    glowArgb: Int,
     blockOpacity: Float,
     enableFloat: Boolean,
     density: Float
 ) {
     val p = syllableProgress(displayTime, span.startSec, span.endSec)
+    val bloom = longSyllableBloom(displayTime, span.startSec, span.endSec, enableFloat, span.text)
     val dy = if (enableFloat) {
-        when {
+        val baseDy = when {
             p > 0f && p < 1f -> (-2.2f * density * sin(p * PI)).toFloat()
             p >= 1f -> -0.8f * density
             else -> 0f
         }
+        baseDy - 2.6f * density * bloom
     } else 0f
 
     val drawX = baseX + span.x
@@ -571,36 +600,57 @@ private fun drawFeatheredSpan(
 
     if (p <= 0f) {
         paint.shader = null
+        paint.clearShadowLayer()
         paint.color = withAlpha(unsungArgb, blockOpacity)
         canvas.drawText(span.text, drawX, drawY, paint)
         return
     }
 
+    val scaleActive = bloom > 0.02f
+    val drawBloom = scaleActive && blockOpacity > 0.25f
+    if (scaleActive) {
+        val pivotX = drawX + span.width * 0.5f
+        val pivotY = drawY - paint.textSize * 0.35f
+        val scale = 1f + 0.065f * bloom
+        canvas.save()
+        canvas.translate(pivotX, pivotY)
+        canvas.scale(scale, scale)
+        canvas.translate(-pivotX, -pivotY)
+    }
+
     if (p >= 1f) {
         paint.shader = null
-        val glowA = (glowArgb ushr 24) and 0xFF
-        if (glowA > 0 && blockOpacity > 0.35f) {
-            paint.color = withAlpha(glowArgb, blockOpacity)
-            canvas.drawText(span.text, drawX, drawY + 0.6f * density, paint)
-            canvas.drawText(span.text, drawX, drawY - 0.5f * density, paint)
+        if (drawBloom) {
+            val bloomArgb = withAlpha(0xFFFFFFFF.toInt(), (0.75f * bloom * blockOpacity).coerceIn(0f, 1f))
+            paint.setShadowLayer((6f + 10f * bloom) * density, 0f, 0f, bloomArgb)
+            paint.color = withAlpha(sungArgb, blockOpacity)
+            canvas.drawText(span.text, drawX, drawY, paint)
+            paint.clearShadowLayer()
+        } else {
+            paint.color = withAlpha(sungArgb, blockOpacity)
+            canvas.drawText(span.text, drawX, drawY, paint)
         }
-        paint.color = withAlpha(sungArgb, blockOpacity)
-        canvas.drawText(span.text, drawX, drawY, paint)
+        if (scaleActive) canvas.restore()
         return
     }
 
     // Smooth left-to-right feathered horizontal sweep (0 < p < 1)
     val fillX = drawX + span.width * p
-    val glowA = (glowArgb ushr 24) and 0xFF
-    if (glowA > 0 && blockOpacity > 0.35f) {
-        val gCol = withAlpha(glowArgb, blockOpacity)
-        val gTrans = gCol and 0x00FFFFFF
-        paint.shader = LinearGradient(
-            fillX - 10f * density, 0f,
-            fillX + 4f * density, 0f,
-            gCol, gTrans, Shader.TileMode.CLAMP
+    if (drawBloom) {
+        val bloomArgb = withAlpha(0xFFFFFFFF.toInt(), (0.75f * bloom * blockOpacity).coerceIn(0f, 1f))
+        canvas.save()
+        canvas.clipRect(
+            drawX - 18f * density,
+            drawY - 48f * density,
+            fillX + 6f * density,
+            drawY + 24f * density
         )
-        canvas.drawText(span.text, drawX, drawY + 0.6f * density, paint)
+        paint.shader = null
+        paint.setShadowLayer((6f + 10f * bloom) * density, 0f, 0f, bloomArgb)
+        paint.color = withAlpha(sungArgb, blockOpacity)
+        canvas.drawText(span.text, drawX, drawY, paint)
+        paint.clearShadowLayer()
+        canvas.restore()
     }
 
     paint.shader = LinearGradient(
@@ -612,6 +662,7 @@ private fun drawFeatheredSpan(
     )
     canvas.drawText(span.text, drawX, drawY, paint)
     paint.shader = null
+    if (scaleActive) canvas.restore()
 }
 
 private class LyricsCanvasController {
@@ -1092,32 +1143,25 @@ private fun AppleLyricsCanvas(
                 native.translate(-anchorX, -anchorY)
             }
 
-            // 1. Primary lyric line (feathered syllable sweep + glow + float when word-timed)
+            // 1. Primary lyric line (feathered syllable sweep + Gaussian bloom + float when word-timed)
             if (activeHighlight && blk.hasWordTiming && blk.primarySpans.isNotEmpty()) {
                 val unsung = 0x75FFFFFF
                 val sung = 0xFFFFFFFF.toInt()
-                val glow = 0x2AFFFFFF
                 for (sp in blk.primarySpans) {
                     val row = blk.primaryRows[sp.row]
                     val baseX = if (blk.rightAligned) contentRight - row.width else contentLeft
                     val baselineY = blk.primaryTop + row.yOffset + paints.primaryAscent
                     drawFeatheredSpan(
                         native, paints.primary, sp, baseX, baselineY, displayTime,
-                        unsung, sung, glow, op, enableFloat = true, density = density
+                        unsung, sung, op, enableFloat = true, density = density
                     )
                 }
             } else if (activeHighlight) {
                 paints.primary.shader = null
-                val glowC = withAlpha(0x24FFFFFF, op)
-                val mainC = withAlpha(0xFFFFFFFF.toInt(), op)
+                paints.primary.color = withAlpha(0xFFFFFFFF.toInt(), op)
                 for (row in blk.primaryRows) {
                     val x = if (blk.rightAligned) contentRight - row.width else contentLeft
-                    val baselineY = blk.primaryTop + row.yOffset + paints.primaryAscent
-                    paints.primary.color = glowC
-                    native.drawText(row.text, x, baselineY + 0.7f * density, paints.primary)
-                    native.drawText(row.text, x, baselineY - 0.5f * density, paints.primary)
-                    paints.primary.color = mainC
-                    native.drawText(row.text, x, baselineY, paints.primary)
+                    native.drawText(row.text, x, blk.primaryTop + row.yOffset + paints.primaryAscent, paints.primary)
                 }
             } else {
                 paints.primary.shader = null
@@ -1133,14 +1177,13 @@ private fun AppleLyricsCanvas(
                 if (activeHighlight && blk.hasRomajiWordTiming && blk.romajiSpans.isNotEmpty()) {
                     val unsung = 0x5CBAE6FD
                     val sung = 0xE0BAE6FD.toInt()
-                    val glow = 0x1A7DD3FC
                     for (sp in blk.romajiSpans) {
                         val row = blk.romajiRows[sp.row]
                         val baseX = if (blk.rightAligned) contentRight - row.width else contentLeft
                         val baselineY = blk.romajiTop + row.yOffset + paints.romajiAscent
                         drawFeatheredSpan(
                             native, paints.romaji, sp, baseX, baselineY, displayTime,
-                            unsung, sung, glow, op, enableFloat = false, density = density
+                            unsung, sung, op, enableFloat = false, density = density
                         )
                     }
                 } else {
